@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { DSLineChart } from '@ops-dss/charts/line-chart'
-import { DSScatterChart } from '@ops-dss/charts/scatter-chart'
 import type { PriorityRow, StratifiedRow } from '@/lib/parquet'
 import { annualComparison, municipalComparison, povertyAssociation } from '@/lib/maternalAnalysis'
 
@@ -20,6 +19,50 @@ function download(name: string, rows: Record<string, unknown>[]) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+function PovertyScatter({ pairs }: {
+  pairs: { anio: number; pobreza: number; mortalidad: number }[]
+}) {
+  // SVG only displays observed values. No linear-regression line is fitted.
+  const width = 720, height = 390
+  const left = 80, right = 25, top = 24, bottom = 70
+  const minX = Math.min(...pairs.map((p) => p.pobreza))
+  const maxX = Math.max(...pairs.map((p) => p.pobreza))
+  const minY = Math.min(...pairs.map((p) => p.mortalidad))
+  const maxY = Math.max(...pairs.map((p) => p.mortalidad))
+  const xLow = Math.max(0, minX - Math.max(1, (maxX - minX) * 0.12))
+  const xHigh = maxX + Math.max(1, (maxX - minX) * 0.12)
+  const yLow = Math.max(0, minY - Math.max(3, (maxY - minY) * 0.15))
+  const yHigh = maxY + Math.max(3, (maxY - minY) * 0.15)
+  const x = (v: number) => left + (v - xLow) / (xHigh - xLow) * (width - left - right)
+  const y = (v: number) => height - bottom - (v - yLow) / (yHigh - yLow) * (height - top - bottom)
+  return <div className="w-full overflow-x-auto">
+    <svg viewBox={`0 0 ${width} ${height}`} role="img"
+      aria-label="Dispersión anual entre pobreza multidimensional y razón de mortalidad materna del Huila, sin línea de regresión"
+      className="w-full min-w-[320px]">
+      {Array.from({ length: 5 }, (_, i) => {
+        const xv = xLow + i * (xHigh - xLow) / 4
+        const yv = yLow + i * (yHigh - yLow) / 4
+        return <g key={i}>
+          <line x1={x(xv)} y1={top} x2={x(xv)} y2={height-bottom} stroke="#e5e7eb"/>
+          <line x1={left} y1={y(yv)} x2={width-right} y2={y(yv)} stroke="#e5e7eb"/>
+          <text x={x(xv)} y={height-bottom+21} textAnchor="middle" fontSize="12" fill="#475569">{xv.toFixed(1)}</text>
+          <text x={left-12} y={y(yv)+4} textAnchor="end" fontSize="12" fill="#475569">{yv.toFixed(1)}</text>
+        </g>
+      })}
+      <line x1={left} y1={top} x2={left} y2={height-bottom} stroke="#64748b"/>
+      <line x1={left} y1={height-bottom} x2={width-right} y2={height-bottom} stroke="#64748b"/>
+      {pairs.map((p) => <g key={p.anio}>
+        <circle cx={x(p.pobreza)} cy={y(p.mortalidad)} r="7" fill="#2563eb" fillOpacity=".75" stroke="#1d4ed8">
+          <title>{`${p.anio}: IPM ${p.pobreza.toFixed(1)} %; RMM ${p.mortalidad.toFixed(2)} por 100.000 NV`}</title>
+        </circle>
+        <text x={x(p.pobreza)+10} y={y(p.mortalidad)-9} fontSize="11" fill="#334155">{p.anio}</text>
+      </g>)}
+      <text x={width/2} y={height-14} textAnchor="middle" fontSize="14" fill="#334155">Pobreza multidimensional (%)</text>
+      <text transform={`translate(20,${height/2}) rotate(-90)`} textAnchor="middle" fontSize="13" fill="#334155">RMM por 100.000 nacidos vivos</text>
+    </svg>
+  </div>
+}
+
 export function MaternalDashboard({ data, poverty = [], mode, csvPath }: {
   data: PriorityRow[]; poverty?: StratifiedRow[]; mode: 'priority' | 'advanced'; csvPath: string
 }) {
@@ -28,7 +71,6 @@ export function MaternalDashboard({ data, poverty = [], mode, csvPath }: {
   const [year, setYear] = useState(years.find((y) => y < 2026) ?? years[0])
   const [municipality, setMunicipality] = useState('')
   const [subregion, setSubregion] = useState('Todas')
-  const [lag, setLag] = useState(0)
   const selected = annual.find((r) => r.anio === year)
   const municipal = municipalComparison(data, year)
   const visible = municipal.filter((r) => subregion === 'Todas' || r.subregion === subregion)
@@ -37,7 +79,7 @@ export function MaternalDashboard({ data, poverty = [], mode, csvPath }: {
     ...(r.nacional == null ? {} : { Colombia: r.nacional }),
     ...(municipality ? { Municipio: data.find((d) => d.anio === r.anio && d.territorio === municipality)?.valor } : {}),
   }))
-  const association = povertyAssociation(data, poverty, lag)
+  const association = povertyAssociation(data, poverty)
   const subregions = [...new Set(municipal.map((r) => String(r.subregion)))].sort()
   const buttons = 'rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50'
 
@@ -90,19 +132,22 @@ export function MaternalDashboard({ data, poverty = [], mode, csvPath }: {
       <section className={panel}>
         <h2 className="text-xl font-semibold">Relación temporal entre pobreza y mortalidad materna</h2>
         <p className="my-2">Cada observación corresponde a un año del Huila. Solo se emparejan años disponibles en ambas series; no se asigna el IPM departamental a los municipios.</p>
-        <label>Desfase de pobreza <select className={buttons} value={lag} onChange={(e) => setLag(Number(e.target.value))}>
-          <option value={0}>Mismo año</option><option value={1}>Pobreza del año anterior</option><option value={2}>Pobreza de dos años antes</option>
-        </select></label>
         <div className="grid gap-4 md:grid-cols-3 my-4">
+          <p>Periodo: <strong>2018–2025</strong></p>
           <p>Años emparejados: <strong>{association.pairs.length}</strong></p>
           <p>Spearman (rangos): <strong>{fmt(association.spearman, 3)}</strong></p>
-          <p>Pearson (lineal): <strong>{fmt(association.pearson, 3)}</strong></p>
         </div>
-        <p className="text-sm my-2">Análisis exploratorio de series anuales, con pocas observaciones y posible dependencia temporal. Las correlaciones no demuestran causalidad ni relaciones individuales; el desfase tampoco establece un efecto. No se presentan pruebas de significación ni intervalos de confianza sin un modelo temporal apropiado.</p>
-        {association.pairs.length >= 3 && <DSScatterChart data={association.pairs.map((p) => ({ x: p.pobreza, y: p.mortalidad, label: `RMM ${p.anio} · IPM ${p.anioPobreza}`, size: 1 }))} xLabel="Pobreza multidimensional (%)" yLabel={unit} width={800} />}
-        <button className={buttons} onClick={() => download(`mortalidad-pobreza-desfase-${lag}.csv`, association.pairs)}>Descargar años emparejados</button>
-        <table className="w-full text-sm mt-3"><thead><tr>{['Año de mortalidad', 'Año de pobreza', 'IPM (%)', 'RMM'].map((s) => <th key={s} className={cell}>{s}</th>)}</tr></thead>
-          <tbody>{association.pairs.map((r) => <tr key={r.anio}><th className={cell}>{r.anio}</th><td className={cell}>{r.anioPobreza}</td><td className={cell}>{fmt(r.pobreza)}</td><td className={cell}>{fmt(r.mortalidad)}</td></tr>)}</tbody></table>
+        <p className="text-sm my-2">Se comparan exclusivamente los valores departamentales de pobreza y mortalidad materna registrados en el mismo año. El coeficiente de Spearman describe una asociación monotónica por rangos, no un efecto causal.</p>
+        <p className="rounded-md bg-slate-50 border border-slate-200 p-3 text-sm my-3">
+          {association.pairs.length === 8 && association.spearman != null
+            ? `Entre 2018 y 2025 se observó una asociación monotónica ${association.spearman < 0 ? 'negativa' : 'positiva'} entre pobreza multidimensional y razón de mortalidad materna en el Huila (Spearman = ${fmt(association.spearman, 3)}; n = ${association.pairs.length} años). Este resultado es exploratorio: no demuestra causalidad y podría estar influido por fluctuaciones anuales, otros determinantes y la dependencia temporal de los datos.`
+            : 'El análisis es exploratorio. El coeficiente de Spearman no demuestra causalidad ni permite establecer relaciones individuales; verifique la disponibilidad y comparabilidad de los años.'}
+        </p>
+        {association.pairs.length >= 3 && <PovertyScatter pairs={association.pairs} />}
+        <button className={buttons} onClick={() => download('mortalidad-pobreza-mismo-anio.csv', association.pairs)}>Descargar años emparejados</button>
+        <table className="w-full text-sm mt-3"><thead><tr>{['Año', 'IPM (%)', 'RMM'].map((s) => <th key={s} className={cell}>{s}</th>)}</tr></thead>
+          <tbody>{association.pairs.map((r) => <tr key={r.anio}><th className={cell}>{r.anio}</th><td className={cell}>{fmt(r.pobreza)}</td><td className={cell}>{fmt(r.mortalidad)}</td></tr>)}</tbody></table>
+        <p className="text-sm my-3">Interpretación: la correlación resume el patrón de estos ocho años, pero el tamaño de muestra, las posibles fluctuaciones de la RMM y la dependencia entre periodos limitan sus conclusiones. No se presentan pruebas de significación ni intervalos de confianza sin un modelo temporal apropiado.</p>
       </section>
       <section className={panel}><h2 className="text-xl font-semibold">Alcance de los análisis disponibles</h2>
         <p className="mt-2">Se necesita pobreza municipal para analizar brechas por quintiles socioeconómicos, índices de pendiente o concentración y mapas bivariados. La base disponible tampoco contiene etnia, área urbana/rural, defunciones ni nacidos vivos para calcular brechas de esos grupos, agregados subregionales ponderados o intervalos de la RMM. La subregión solo se usa como filtro de municipios.</p>

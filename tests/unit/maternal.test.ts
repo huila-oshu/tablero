@@ -34,20 +34,15 @@ describe('Maternal mortality analyses from the real Huila outputs', () => {
     expect(municipal.every((r) => !['Huila', 'Nacional'].includes(r.territorio))).toBe(true)
   })
 
-  it('pairs departmental observations by actual year, applies lags and does not use 2026', async () => {
+  it('pairs only the same departmental years, reports Spearman and excludes 2026', async () => {
     const d = await loadAllDatasets()
     const maternal = d.priorityData['mortalidad-materna'], poverty = d.stratifiedData['pobreza-multidimensional']
-    const same = povertyAssociation(maternal, poverty)
-    expect(same.pairs.map((r) => r.anio)).toEqual(poverty.map((r) => r.anio))
-    expect(same.pairs).toHaveLength(8)
-    for (const lag of [0, 1, 2]) {
-      const result = povertyAssociation(maternal, poverty, lag)
-      expect(result.pairs.every((r) => r.anio < 2026 && r.anioPobreza === r.anio - lag)).toBe(true)
-      expect(result.pairs).toHaveLength(8 - lag)
-    }
-    // Independently checked against pandas/scipy on the same committed CSV files.
-    expect(same.pearson).toBeCloseTo(-0.42755237924526285, 10)
-    expect(same.spearman).toBeCloseTo(-0.5714285714285715, 10)
+    const association = povertyAssociation(maternal, poverty)
+    expect(association.pairs.map((r) => r.anio)).toEqual(poverty.map((r) => r.anio))
+    expect(association.pairs).toHaveLength(8)
+    expect(association.pairs.every((r) => r.anio < 2026)).toBe(true)
+    // Independently checked against pandas/scipy on committed CSV files.
+    expect(association.spearman).toBeCloseTo(-0.5714285714285715, 10)
     expect(povertyAssociation([], poverty).spearman).toBeNull()
   })
 })
