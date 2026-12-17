@@ -50,15 +50,19 @@ export function correlation(x: number[], y: number[]) {
   return denominator > 0 ? Math.max(-1, Math.min(1, cross / denominator)) : null
 }
 
-export function povertyAssociation(rows: PriorityRow[], poverty: StratifiedRow[], lag = 0) {
-  if (!Number.isInteger(lag) || lag < 0) throw new Error('Invalid lag')
-  // Pair annual departmental observations only; never repeat Huila poverty across municipalities.
-  // 2026 has no documented closing date and is excluded from the temporal association.
+/**
+ * Descriptive association between the two annual departmental series.
+ * Only matching calendar years are paired; 2026 is excluded until its
+ * reporting cutoff and final status are documented.
+ */
+export function povertyAssociation(rows: PriorityRow[], poverty: StratifiedRow[]) {
   const pairs = rows.filter((r) => r.territorio === 'Huila' && r.anio < 2026)
     .flatMap((r) => {
-      const p = poverty.find((p) => p.anio === r.anio - lag && p.territorio === 'Huila')
-      return p ? [{ anio: r.anio, anioPobreza: p.anio, mortalidad: r.valor, pobreza: p.valor }] : []
-    }).sort((a, b) => a.anio - b.anio)
-  const x = pairs.map((p) => p.pobreza), y = pairs.map((p) => p.mortalidad)
-  return { pairs, pearson: correlation(x, y), spearman: correlation(ranks(x), ranks(y)) }
+      const p = poverty.find((p) => p.anio === r.anio && p.territorio === 'Huila')
+      return p ? [{ anio: r.anio, mortalidad: r.valor, pobreza: p.valor }] : []
+    })
+    .sort((a, b) => a.anio - b.anio)
+  const x = pairs.map((p) => p.pobreza)
+  const y = pairs.map((p) => p.mortalidad)
+  return { pairs, spearman: correlation(ranks(x), ranks(y)) }
 }
